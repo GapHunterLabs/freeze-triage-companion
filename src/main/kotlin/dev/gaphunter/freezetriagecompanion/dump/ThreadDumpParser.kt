@@ -16,7 +16,16 @@ data class DumpFrame(val method: String, val location: String) {
 }
 
 data class DumpThread(val name: String, val state: String?, val frames: List<DumpFrame>) {
-    val isEdt: Boolean get() = name.startsWith("AWT-EventQueue")
+    /** `AWT-EventQueue-0`: the name the IDE gives the EDT in its own dumps. */
+    val isEventQueue: Boolean get() = name.startsWith("AWT-EventQueue")
+
+    /** The event queue thread, or a thread whose name carries "EDT" as a word, as some dumps label it. */
+    val isEdt: Boolean get() = isEventQueue || EDT_WORD.containsMatchIn(name)
+
+    private companion object {
+        /** `EDT` alone or between non-letters: `EDT`, `EDT-1`, `UI (EDT)`; not `EdtScheduler` or `EDTWatcher`. */
+        val EDT_WORD = Regex("""(?<![A-Za-z])EDT(?![A-Za-z])""")
+    }
 }
 
 /**

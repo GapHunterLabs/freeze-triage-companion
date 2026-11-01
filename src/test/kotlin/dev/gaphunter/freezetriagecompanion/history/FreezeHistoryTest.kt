@@ -160,6 +160,57 @@ class FreezeHistoryTest {
     }
 
     @Test
+    fun `open reads dump files saved anywhere, in number order, and skips files that are not dumps`() {
+        val saved = root().resolve("freeze-report-1234").createDirectories()
+        saved.resolve("dump-10.txt").writeText(Dumps.IDLE)
+        saved.resolve("dump-2.txt").writeText(Dumps.EDT_IO)
+        saved.resolve("report.txt").writeText("Plugin: Slow Plugin 1.2.0\nFreeze duration: 9 s\n")
+        saved.resolve("notes.md").writeText("not a dump")
+
+        val entry = FreezeHistory.open(listOf(saved), null)!!
+        assertTrue(entry.folder.isOpened)
+        assertEquals(listOf("dump-2.txt", "dump-10.txt"), entry.folder.dumpFiles().map { it.fileName.toString() })
+        assertEquals(2, entry.dumpCount)
+        assertEquals(BlockingClass.IO, entry.blocking)
+        assertEquals("unknown", entry.folder.productBuild)
+        assertEquals("", entry.ideDirectory)
+
+        val report = FreezeReport.markdown(entry)
+        assertTrue(report, report.contains("| Source | Thread dumps opened from files, dated "))
+        assertFalse(report, report.contains("did not end normally"))
+        assertFalse("no local paths in the report", report.contains(root().toString()))
+    }
+
+    @Test
+    fun `open takes single files and keeps what a freeze folder name says`() {
+        val file = root().resolve("jstack.txt")
+        file.writeText(Dumps.LOCK_WAIT)
+        assertEquals(BlockingClass.LOCK_WAIT, FreezeHistory.open(listOf(file), null)!!.blocking)
+
+        val copied = freeze(root().resolve("copied"), "threadDumps-freeze-20260801-120000-IU-262.8665.337-Unsafe.park-6sec", Dumps.LOCK_WAIT)
+        val entry = FreezeHistory.open(listOf(copied), null)!!
+        assertEquals("IU-262.8665.337", entry.folder.productBuild)
+        assertEquals(6, entry.folder.durationSeconds)
+        assertTrue(FreezeReport.markdown(entry).contains("| Duration | 6 s |"))
+
+        val empty = root().resolve("empty").createDirectories()
+        empty.resolve("readme.txt").writeText("hello")
+        assertNull(FreezeHistory.open(listOf(empty), null))
+    }
+
+    @Test
+    fun `log folders accept numbered dump files too, in number order`() {
+        val log = root().resolve("log").createDirectories()
+        val folder = log.resolve("threadDumps-freeze-20260801-120000-IU-262.1-Unsafe.park-6sec").createDirectories()
+        folder.resolve("dump-10.txt").writeText(Dumps.IDLE)
+        folder.resolve("dump-9.txt").writeText(Dumps.EDT_IO)
+        folder.resolve("report.txt").writeText("not a dump")
+        val entry = FreezeHistory.load(listOf(log), null).single()
+        assertEquals(listOf("dump-9.txt", "dump-10.txt"), entry.folder.dumpFiles().map { it.fileName.toString() })
+        assertEquals(BlockingClass.IO, entry.blocking)
+    }
+
+    @Test
     fun `dominant analysis prefers informative dumps over idle ones`() {
         val log = root().resolve("log").createDirectories()
         freeze(log, "threadDumps-freeze-20260801-120000-IU-262.1-Unsafe.park-6sec", Dumps.IDLE, Dumps.EDT_IO, Dumps.IDLE)

@@ -14,8 +14,11 @@
         IDE are listed too.</p>
         <p>Covers freezes in the platform itself, not only those caused by plugins. When a user-installed plugin
         is in the blocking stack, it is named.</p>
-        <p>Reads the thread dumps the IDE already writes to its log folder, in a background task. Nothing is sent
-        anywhere: the YouTrack search opens in your browser only when you click it. Free. No license nags, no
+        <p>Thread dumps saved elsewhere open too: a freeze folder copied from another machine, dump files or
+        <code>jstack</code> output.</p>
+        <p>Reads the thread dumps the IDE already writes to its log folder, in a background task. The plugin sends
+        nothing: the YouTrack search opens in your browser only when you click it. If this plugin itself fails, the
+        IDE's error dialog can send the report to its author, only when you choose to. Free. No license nags, no
         telemetry.</p>
     ]]></description>
 
@@ -23,6 +26,9 @@
 
     <extensions defaultExtensionNs="com.intellij">
         <notificationGroup id="Freeze Triage Companion" displayType="BALLOON"/>
+        <!-- The IDE's standard reporter: errors and freezes attributed to this plugin reach its Marketplace page,
+             only when the user sends them. -->
+        <errorHandler implementation="com.intellij.diagnostic.JetBrainsMarketplaceErrorReportSubmitter"/>
         <toolWindow id="Freeze Triage"
                     anchor="bottom"
                     icon="/icons/toolWindow.svg"

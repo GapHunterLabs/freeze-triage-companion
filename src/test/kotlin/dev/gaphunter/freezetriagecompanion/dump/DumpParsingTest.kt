@@ -1,7 +1,10 @@
 package dev.gaphunter.freezetriagecompanion.dump
 
 import dev.gaphunter.freezetriagecompanion.Dumps
+import dev.gaphunter.freezetriagecompanion.classify.BlockingClass
+import dev.gaphunter.freezetriagecompanion.classify.FreezeClassifier
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,6 +63,33 @@ class DumpParsingTest {
         )
         assertEquals("com.foo.Bar\$\$Lambda/0x000000001a447200.run", lambda.single().frames.single().method)
         assertEquals("Bar.run", lambda.single().frames.single().shortName)
+    }
+
+    @Test
+    fun `EDT is the event queue thread or a thread named with EDT as a word`() {
+        fun edt(name: String) = DumpThread(name, null, emptyList()).isEdt
+        assertTrue(edt("AWT-EventQueue-0"))
+        assertTrue(edt("EDT"))
+        assertTrue(edt("EDT-1"))
+        assertTrue(edt("UI thread (EDT)"))
+        assertFalse(edt("EdtScheduler"))
+        assertFalse(edt("EDTWatcher"))
+        assertFalse(edt("ApplicationImpl pooled thread 3"))
+    }
+
+    @Test
+    fun `the event queue thread wins over another thread named with EDT`() {
+        val threads = ThreadDumpParser.parse(
+            Dumps.dump(
+                Dumps.thread("EDT freeze watcher", "TIMED_WAITING", "java.base@25.0.3/java.lang.Thread.sleep(Native Method)"),
+                Dumps.thread("AWT-EventQueue-0", "RUNNABLE", "java.base@25.0.3/java.io.FileInputStream.readBytes(Native Method)"),
+            )
+        )
+        assertEquals("AWT-EventQueue-0", FreezeClassifier.analyze(threads).edt!!.name)
+        val onlyNamed = ThreadDumpParser.parse(
+            Dumps.dump(Dumps.thread("EDT", "RUNNABLE", "java.base@25.0.3/java.io.FileInputStream.readBytes(Native Method)"))
+        )
+        assertEquals(BlockingClass.IO, FreezeClassifier.analyze(onlyNamed).blocking)
     }
 
     @Test

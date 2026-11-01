@@ -38,8 +38,13 @@ object FreezeReport {
         appendLine()
         appendLine("| | |")
         appendLine("|---|---|")
-        appendLine("| Started | ${folder.started.format(WHEN)} |")
-        appendLine("| Duration | ${folder.durationSeconds?.let { "$it s" } ?: "unknown (the freeze did not end normally)"} |")
+        if (folder.isOpened && folder.product.isEmpty()) {
+            // Dumps opened from other files: no folder name to read the start, build and duration from.
+            appendLine("| Source | Thread dumps opened from files, dated ${folder.started.format(WHEN)} |")
+        } else {
+            appendLine("| Started | ${folder.started.format(WHEN)} |")
+            appendLine("| Duration | ${folder.durationSeconds?.let { "$it s" } ?: "unknown (the freeze did not end normally)"} |")
+        }
         appendLine("| IDE build | ${folder.productBuild} |")
         appendLine("| Blocking call | ${analysis?.blocking?.label ?: BlockingClass.OTHER.label} |")
         analysis?.where?.let { appendLine("| Where | `${it.method}` |") }

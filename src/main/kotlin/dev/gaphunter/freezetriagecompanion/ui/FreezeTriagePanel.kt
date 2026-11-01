@@ -4,6 +4,8 @@ import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.ide.actions.RevealFileAction
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
@@ -14,6 +16,8 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
+import com.intellij.openapi.fileChooser.FileChooser
+import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.progress.ProgressIndicator
@@ -58,7 +62,7 @@ class FreezeTriagePanel(
     private val model = ListTableModel<FreezeEntry>(
         column("Started") { it.folder.started.format(WHEN) },
         column("Duration") { entry -> entry.folder.durationSeconds?.let { "$it s" } ?: "?" },
-        column("Build") { it.folder.productBuild },
+        column("Build") { if (it.folder.isOpened) "${it.folder.productBuild} (opened)" else it.folder.productBuild },
         column("Blocking call") { it.blocking.label },
         column("Where") { it.analysis?.where?.shortName ?: "" },
         column("Plugin in the stack") { entry -> entry.plugin?.second?.name ?: "" },
@@ -67,6 +71,12 @@ class FreezeTriagePanel(
     private val details = JBTextArea()
     private var loading = false
     private var disposed = false
+
+    /** Read from the log folders by the last [refresh]. EDT only, like [opened]. */
+    private var loaded: List<FreezeEntry> = emptyList()
+
+    /** Thread dumps opened by hand, newest first: listed above the log folders and kept across refreshes. */
+    private val opened = mutableListOf<FreezeEntry>()
 
     init {
         Disposer.register(parent, this)
@@ -120,9 +130,49 @@ class FreezeTriagePanel(
     /** Puts [result] in the table. Runs on the EDT. */
     fun show(result: List<FreezeEntry>, dirs: List<Path>) {
         if (disposed) return
-        model.items = result
+        loaded = result
+        model.items = opened + result
         table.emptyText.text = if (dirs.isEmpty()) "No IDE log folder found" else "No freeze recorded in ${dirs.first()}"
-        if (result.isNotEmpty()) table.selectionModel.setSelectionInterval(0, 0)
+        if (model.items.isNotEmpty()) table.selectionModel.setSelectionInterval(0, 0)
+    }
+
+    /** Puts thread dumps opened by hand at the top and selects them. Runs on the EDT. */
+    fun showOpened(entry: FreezeEntry?) {
+        if (disposed) return
+        if (entry == null) {
+            NotificationGroupManager.getInstance().getNotificationGroup(NOTIFICATION_GROUP_ID)
+                .createNotification(
+                    "No thread dump found",
+                    "None of the selected files holds a thread dump in the format the IDE or jstack writes.",
+                    NotificationType.WARNING,
+                )
+                .notify(project)
+            return
+        }
+        opened.removeIf { it.folder.openedFiles == entry.folder.openedFiles }
+        opened.add(0, entry)
+        model.items = opened + loaded
+        table.selectionModel.setSelectionInterval(0, 0)
+    }
+
+    /** Asks for a folder or files of thread dumps, then reads them in a background task, like the log folders. */
+    private fun openThreadDumps() {
+        val descriptor = FileChooserDescriptor(true, true, false, false, false, true)
+            .withTitle("Open Thread Dumps")
+            .withDescription("A folder or files of thread dumps: a freeze folder copied from another machine, dump files, jstack output")
+        FileChooser.chooseFiles(descriptor, project, null) { files ->
+            val paths = files.mapNotNull { runCatching { it.toNioPath() }.getOrNull() }
+            if (paths.isEmpty() || project.isDisposed) return@chooseFiles
+            object : Task.Backgroundable(project, "Reading thread dumps", true) {
+                private var entry: FreezeEntry? = null
+
+                override fun run(indicator: ProgressIndicator) {
+                    entry = FreezeHistory.open(paths, pluginsDir()) { indicator.checkCanceled() }
+                }
+
+                override fun onSuccess() = showOpened(entry)
+            }.queue()
+        }
     }
 
     private fun showDetails() {
@@ -171,6 +221,12 @@ class FreezeTriagePanel(
         group.add(entryAction("Show Folder", "Show the freeze folder in the file manager", AllIcons.Actions.MenuOpen) { entry ->
             RevealFileAction.openDirectory(entry.folder.path.toFile())
         })
+        // Last on the toolbar, so the buttons before it keep their place.
+        group.addSeparator()
+        group.add(object : DumbAwareAction("Open Thread Dumps…", "Classify thread dumps saved elsewhere: a folder or files", AllIcons.General.OpenDisk) {
+            override fun actionPerformed(e: AnActionEvent) = openThreadDumps()
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+        })
         return group
     }
 
@@ -198,6 +254,7 @@ class FreezeTriagePanel(
 
     companion object {
         private const val KEY_OTHER_VERSIONS = "dev.gaphunter.freezetriagecompanion.includeOtherVersions"
+        private const val NOTIFICATION_GROUP_ID = "Freeze Triage Companion"
         private val WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
         fun includeOtherVersions(): Boolean = PropertiesComponent.getInstance().getBoolean(KEY_OTHER_VERSIONS, true)

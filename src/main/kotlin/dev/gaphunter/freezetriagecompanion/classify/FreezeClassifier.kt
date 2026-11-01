@@ -152,7 +152,8 @@ object FreezeClassifier {
     }
 
     fun analyze(threads: List<DumpThread>): DumpAnalysis {
-        val edt = threads.firstOrNull { it.isEdt }
+        // The event queue thread first: another thread with "EDT" in its name must not take its place.
+        val edt = threads.firstOrNull { it.isEventQueue } ?: threads.firstOrNull { it.isEdt }
         if (edt == null || edt.frames.isEmpty()) {
             return DumpAnalysis(BlockingClass.OTHER, edt, null, null, null)
         }

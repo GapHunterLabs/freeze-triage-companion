@@ -10,7 +10,10 @@ import dev.gaphunter.freezetriagecompanion.dump.FreezeFolder
 import dev.gaphunter.freezetriagecompanion.dump.ThreadDumpParser
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlin.io.path.isDirectory
+import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
 import kotlin.io.path.readText
 
@@ -86,17 +89,65 @@ object FreezeHistory {
                 checkCanceled()
                 runCatching { FreezeClassifier.analyze(ThreadDumpParser.parse(file.readText())) }.getOrNull()
             }
-            Triple(folder, analyses.size, dominant(analyses))
+            Analyzed(folder, analyses.size, dominant(analyses))
         }
-        val packages = analyzed.flatMap { (_, _, analysis) ->
-            analysis?.thread?.frames.orEmpty().map { PluginIndex.packageOf(it.method) }
-        }.filter { it.isNotEmpty() }.toSet()
+        return attribute(analyzed, pluginsDir, checkCanceled)
+    }
+
+    /**
+     * Thread dumps opened by hand, saved anywhere: a folder copied from another machine, files attached to an issue,
+     * plain `jstack` output. A `.txt` file counts as a dump when its text holds at least one thread with frames; other
+     * files in a folder (notes, reports) are skipped. Up to [FreezeFolder.MAX_DUMPS_PER_FREEZE] dumps are read.
+     *
+     * A folder still named the way the IDE names its freeze folders keeps its start time, build and duration.
+     * Returns null when none of [paths] holds a thread dump.
+     */
+    fun open(paths: List<Path>, pluginsDir: Path?, checkCanceled: () -> Unit = {}): FreezeEntry? {
+        val candidates = paths.flatMap { path ->
+            if (path.isDirectory()) {
+                runCatching { Files.list(path).use { files -> files.filter { it.isRegularFile() && it.name.endsWith(".txt") }.toList() } }
+                    .getOrDefault(emptyList())
+            } else {
+                listOf(path)
+            }
+        }.sortedWith(FreezeFolder.DUMP_ORDER)
+        val dumps = mutableListOf<Path>()
+        val analyses = mutableListOf<DumpAnalysis>()
+        for (file in candidates) {
+            if (dumps.size == FreezeFolder.MAX_DUMPS_PER_FREEZE) break
+            checkCanceled()
+            if (runCatching { Files.size(file) }.getOrDefault(Long.MAX_VALUE) > MAX_OPENED_FILE_BYTES) continue
+            val threads = runCatching { ThreadDumpParser.parse(file.readText()) }.getOrNull() ?: continue
+            if (threads.none { it.frames.isNotEmpty() }) continue
+            dumps.add(file) // not `+=`: a Path is an Iterable<Path>, so `+=` would add its name segments
+            analyses.add(FreezeClassifier.analyze(threads))
+        }
+        if (dumps.isEmpty()) return null
+        val base = paths.singleOrNull()?.takeIf { it.isDirectory() } ?: dumps.first().parent ?: dumps.first()
+        val folder = FreezeFolder.parse(base)?.copy(openedFiles = dumps)
+            ?: FreezeFolder(base, modified(dumps.first()), "", "", null, null, openedFiles = dumps)
+        return attribute(listOf(Analyzed(folder, dumps.size, dominant(analyses))), pluginsDir, checkCanceled).single()
+    }
+
+    /** A dump file larger than this is not read: a thread dump of a busy IDE is a few megabytes at most. */
+    private const val MAX_OPENED_FILE_BYTES = 64L * 1024 * 1024
+
+    private data class Analyzed(val folder: FreezeFolder, val dumpCount: Int, val analysis: DumpAnalysis?)
+
+    /** Indexes only the packages in the analyzed stacks, then names the user-installed plugin in each one. */
+    private fun attribute(analyzed: List<Analyzed>, pluginsDir: Path?, checkCanceled: () -> Unit): List<FreezeEntry> {
+        val packages = analyzed.flatMap { it.analysis?.thread?.frames.orEmpty().map { f -> PluginIndex.packageOf(f.method) } }
+            .filter { it.isNotEmpty() }.toSet()
         val index = PluginIndex.build(pluginsDir, packages, checkCanceled)
         return analyzed.map { (folder, count, analysis) ->
             val plugin = analysis?.thread?.let { index.firstPluginFrame(it.frames) }
-            FreezeEntry(folder, ideDirectoryOf(folder), count, analysis, plugin)
+            FreezeEntry(folder, if (folder.isOpened) "" else ideDirectoryOf(folder), count, analysis, plugin)
         }
     }
+
+    private fun modified(file: Path): LocalDateTime =
+        runCatching { LocalDateTime.ofInstant(Files.getLastModifiedTime(file).toInstant(), ZoneId.systemDefault()) }
+            .getOrDefault(LocalDateTime.now())
 
     /** The most frequent (blocking class, where) pair; on a tie, the earliest dump. */
     internal fun dominant(analyses: List<DumpAnalysis>): DumpAnalysis? {

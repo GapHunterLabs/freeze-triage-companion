@@ -18,7 +18,10 @@ When the UI freezes for more than a few seconds, the IDE writes thread dumps to 
 - **Performance Diagnostics**, bundled with the IDE, names a plugin when a freeze is attributed to one ("Plugin 'X'
   might be slowing things down"). Freezes in the platform itself get no such hint.
 - **Analyze Stacktrace or Thread Dump** classifies one dump at a time, after you find the file and paste its text.
-- Nothing lists past freezes, or tells you whether a ticket for the same method already exists.
+- Nothing in the IDE lists past freezes, or tells you whether a ticket for the same method already exists.
+- The **Freezes** tab on JetBrains Marketplace shows a plugin's author the freezes attributed to that plugin, when the
+  plugin opts in and users send their error reports. It is a web page for the author: it does not help the person
+  whose IDE froze, and freezes in the platform itself are not attributed to any plugin.
 
 The public tracker shows the cost. By this project's own count of freeze tickets filed in IJPL and IDEA since
 January 2025 (as of October 2026), most tickets filed by users carry no stack trace, and they get fixed about half
@@ -42,6 +45,9 @@ first, with start time, duration, IDE build, the blocking call and where it happ
 - **Search YouTrack**: opens a YouTrack search for the method where the freeze happened, fixed tickets included, so
   you can vote on or comment an existing ticket instead of filing a duplicate.
 - **Open Thread Dump** and **Show Folder** for the raw files.
+- **Open Thread Dumps…**: thread dumps saved elsewhere (a freeze folder copied from another machine, `dump-N.txt`
+  files, `jstack` output) get the same classification, lock holder, plugin and report. They are listed first and stay
+  until the tool window closes.
 
 Freezes recorded by other installed versions of the same IDE (for example 2025.2 and 2026.2) are listed too; a
 toolbar toggle turns that off.
@@ -68,11 +74,16 @@ toolbar toggle turns that off.
 - Only plugins you installed are named. Code from the platform and from bundled plugins is reported as the IDE.
 - Up to 5 dumps per freeze are read. The most frequent result among them is shown.
 - The YouTrack search matches the method name only. Similar tickets may use another method of the same stack.
+- **Open Thread Dumps…** reads any `.txt` file with a thread dump in the format the IDE or `jstack` writes, and skips
+  the rest. Without the IDE's folder name, the start time is the file's date, and the build and duration are unknown.
+  Plugins are named from the ones installed in your IDE, not on the machine the dumps came from.
 
 ## Privacy
 
 Everything stays on your machine. The plugin reads the IDE's log folder and the jars in your plugins folder, and sends
 nothing anywhere. The YouTrack search opens in your browser only when you click it, with the method name as the query.
+If this plugin itself fails, the IDE's error dialog can send that error to its author through JetBrains Marketplace,
+only when you send it.
 The report contains stack frames, the IDE build and the name of the thread holding the lock; no file paths or project
 names. See [PRIVACY.md](PRIVACY.md).
 
