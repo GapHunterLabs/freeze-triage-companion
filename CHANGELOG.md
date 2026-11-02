@@ -36,5 +36,6 @@
 - Copy Report (Markdown, ready for an issue), Search YouTrack for the same method, Open Thread Dump, Show Folder.
 - Freezes from other installed versions of the same IDE, with a toggle.
 
-[Unreleased]: https://github.com/GapHunterLabs/freeze-triage-companion/compare/0.1.0...HEAD
+[Unreleased]: https://github.com/GapHunterLabs/freeze-triage-companion/compare/0.2.0...HEAD
+[0.2.0]: https://github.com/GapHunterLabs/freeze-triage-companion/compare/0.1.0...0.2.0
 [0.1.0]: https://github.com/GapHunterLabs/freeze-triage-companion/commits/0.1.0
